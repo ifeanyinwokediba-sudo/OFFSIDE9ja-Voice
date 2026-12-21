@@ -1,0 +1,71 @@
+# Offside voice desk: our own Jude (PocketTTS, free and open) reads approved stories aloud and uploads the MP3s.
+# Public repo, so GitHub's standard runners cost nothing and Jude never runs out of minutes.
+# Auth is GitHub's signed run token (id-token), checked by the Offside API: no stored API secret.
+# The voice file is encrypted; JUDE_KEY (a repo secret) unlocks it for the run only.
+name: Voice desk
+
+on:
+  schedule:
+    - cron: '10 * * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: Most reads this run
+        default: '30'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: voice
+  cancel-in-progress: false
+
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - name: Anything waiting?
+        id: queue
+        run: |
+          token=$(curl -sSf -H "authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=offside-voice" | jq -r .value)
+          waiting=$(curl -sSf -H "authorization: Bearer $token" https://offside-api.offsideng.workers.dev/api/voice/queue | jq '[.queue[].need[]] | length') || waiting=1
+          echo "Reads waiting: $waiting"
+          echo "waiting=$waiting" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.queue.outputs.waiting != '0'
+
+      - uses: actions/setup-python@v5
+        if: steps.queue.outputs.waiting != '0'
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - run: pip install -q -r requirements.txt
+        if: steps.queue.outputs.waiting != '0'
+
+      - name: PocketTTS model (cached between runs)
+        if: steps.queue.outputs.waiting != '0'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: pocket-tts-2.1.0-english
+
+      - name: Unlock Jude's voice
+        if: steps.queue.outputs.waiting != '0'
+        env:
+          JUDE_KEY: ${{ secrets.JUDE_KEY }}
+        run: printf '%s' "$JUDE_KEY" | gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 0 -o jude.safetensors -d jude.safetensors.gpg
+
+      - name: Read new stories
+        if: steps.queue.outputs.waiting != '0'
+        run: python voice_desk.py --limit "${{ inputs.limit || '30' }}"
+
+      - name: Lock up
+        if: always()
+        run: rm -f jude.safetensors
