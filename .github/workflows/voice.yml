@@ -6,7 +6,7 @@ name: Voice desk
 
 on:
   schedule:
-    - cron: '10 * * * *'
+    - cron: '10,40 * * * *'
   workflow_dispatch:
     inputs:
       limit:
