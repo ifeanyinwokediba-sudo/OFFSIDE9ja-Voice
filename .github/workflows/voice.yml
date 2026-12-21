@@ -32,7 +32,8 @@ jobs:
         id: queue
         run: |
           token=$(curl -sSf -H "authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=offside-voice" | jq -r .value)
-          waiting=$(curl -sSf -H "authorization: Bearer $token" https://offside-api.offsideng.workers.dev/api/voice/queue | jq '[.queue[].need[]] | length') || waiting=1
+          # A refusal means the Offside API doesn't accept this desk (yet): stop quietly, nothing to read.
+          waiting=$(curl -sSf -H "authorization: Bearer $token" https://offside-api.offsideng.workers.dev/api/voice/queue | jq '[.queue[].need[]] | length') || { echo "The Offside API refused this run."; waiting=0; }
           echo "Reads waiting: $waiting"
           echo "waiting=$waiting" >> "$GITHUB_OUTPUT"
 
