@@ -1,7 +1,7 @@
 # Offside voice desk: our own Jude (PocketTTS, free and open) reads approved stories aloud and uploads the MP3s.
 # Public repo, so GitHub's standard runners cost nothing and Jude never runs out of minutes.
 # Auth is GitHub's signed run token (id-token), checked by the Offside API: no stored API secret.
-# The voice file is encrypted; JUDE_KEY (a repo secret) unlocks it for the run only.
+# Jude's voice file is never stored here: each signed run fetches it from Offside and deletes it after.
 name: Voice desk
 
 on:
@@ -62,11 +62,11 @@ jobs:
           path: ~/.cache/huggingface
           key: pocket-tts-2.1.0-english
 
-      - name: Unlock Jude's voice
+      - name: Fetch Jude's voice (private, signed runs only)
         if: steps.queue.outputs.waiting != '0'
-        env:
-          JUDE_KEY: ${{ secrets.JUDE_KEY }}
-        run: printf '%s' "$JUDE_KEY" | gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 0 -o jude.safetensors -d jude.safetensors.gpg
+        run: |
+          token=$(curl -sSf -H "authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=offside-voice" | jq -r .value)
+          curl -sSf -H "authorization: Bearer $token" -o jude.safetensors https://offside-api.offsideng.workers.dev/api/voice/jude-voice
 
       - name: Read new stories
         if: steps.queue.outputs.waiting != '0'

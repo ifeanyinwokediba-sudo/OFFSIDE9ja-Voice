@@ -1,7 +1,7 @@
 """Offside voice desk: reads approved stories aloud and uploads the MP3s to the Offside API.
 
 It runs in the cloud as the GitHub Actions job .github/workflows/voice.yml of this public repo, where
-GitHub's standard runners are free, so Jude never runs out of minutes. The voice file is kept encrypted. Our own Jude reads both editions: the YarnGPT2 Jude voice (MIT), cloned
+GitHub's standard runners are free, so Jude never runs out of minutes. Jude's voice file is fetched for each run, never stored here. Our own Jude reads both editions: the YarnGPT2 Jude voice (MIT), cloned
 once on the owner's PC into jude.safetensors with PocketTTS (Kyutai, CC-BY-4.0). The runner only
 needs PocketTTS's free ungated model plus that file. (YarnGPT2 itself runs about 11x slower than
 real time on a runner, so it can't read 25 stories a day on free minutes; PocketTTS is about 2x
@@ -72,7 +72,7 @@ def sentences(text: str) -> list[str]:
 
 
 # Our own Jude (owner, 10 Dec). Pidgin is read in Jude's Nigerian accent, the way YarnGPT does it.
-# jude.safetensors is unlocked from jude.safetensors.gpg at the start of each run and never committed.
+# jude.safetensors is fetched from Offside at the start of each run and never committed.
 JUDE = HERE / "jude.safetensors"
 _jude = None
 
