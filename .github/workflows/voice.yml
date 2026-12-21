@@ -17,14 +17,19 @@ permissions:
   contents: read
   id-token: write
 
-concurrency:
-  group: voice
-  cancel-in-progress: false
 
 jobs:
   voice:
+    # English and Pidgin read side by side, so a backlog clears twice as fast.
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [en, pg]
     runs-on: ubuntu-latest
     timeout-minutes: 55
+    concurrency:
+      group: voice-${{ matrix.lang }}
+      cancel-in-progress: false
     env:
       HF_HUB_DISABLE_TELEMETRY: '1'
     steps:
@@ -33,7 +38,7 @@ jobs:
         run: |
           token=$(curl -sSf -H "authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=offside-voice" | jq -r .value)
           # A refusal means the Offside API doesn't accept this desk (yet): stop quietly, nothing to read.
-          waiting=$(curl -sSf -H "authorization: Bearer $token" https://offside-api.offsideng.workers.dev/api/voice/queue | jq '[.queue[].need[]] | length') || { echo "The Offside API refused this run."; waiting=0; }
+          waiting=$(curl -sSf -H "authorization: Bearer $token" https://offside-api.offsideng.workers.dev/api/voice/queue | jq --arg l "${{ matrix.lang }}" '[.queue[].need[] | select(. == $l)] | length') || { echo "The Offside API refused this run."; waiting=0; }
           echo "Reads waiting: $waiting"
           echo "waiting=$waiting" >> "$GITHUB_OUTPUT"
 
@@ -65,7 +70,7 @@ jobs:
 
       - name: Read new stories
         if: steps.queue.outputs.waiting != '0'
-        run: python voice_desk.py --limit "${{ inputs.limit || '30' }}"
+        run: python voice_desk.py --lang "${{ matrix.lang }}" --limit "${{ inputs.limit || '30' }}"
 
       - name: Lock up
         if: always()
