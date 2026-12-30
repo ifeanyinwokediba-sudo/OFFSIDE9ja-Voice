@@ -1,11 +1,12 @@
 """Offside voice desk: reads approved stories aloud and uploads the MP3s to the Offside API.
 
 It runs in the cloud as the GitHub Actions job .github/workflows/voice.yml of this public repo, where
-GitHub's standard runners are free, so Jude never runs out of minutes. Jude's voice file is fetched for each run, never stored here. Our own Jude reads both editions: the YarnGPT2 Jude voice (MIT), cloned
-once on the owner's PC into jude.safetensors with PocketTTS (Kyutai, CC-BY-4.0). The runner only
-needs PocketTTS's free ungated model plus that file. (YarnGPT2 itself runs about 11x slower than
-real time on a runner, so it can't read 25 stories a day on free minutes; PocketTTS is about 2x
-faster than real time.)
+GitHub's standard runners are free, so Jude never runs out of minutes.
+
+Our own Jude reads both editions with Chatterbox (Resemble AI, MIT) in a Naija accent, from a 10 s reference
+made from the owner's own reading of Jude's script, turned into Jude's voice (owner, 30 Dec). The reference is
+fetched from Offside for each run, never stored here. Chatterbox on a 4-core runner takes about 5 minutes for
+a minute of speech, so each run reads a few stories and the half-hourly runs keep up.
 
 Auth: in GitHub Actions, a short-lived GitHub-signed run token (no stored secret). On a home
 computer, a key kept in Windows Credential Manager. Neither is ever printed or written to a file.
@@ -71,41 +72,53 @@ def sentences(text: str) -> list[str]:
     return [x for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x.strip()]
 
 
-# Our own Jude (owner, 10 Dec). Pidgin is read in Jude's Nigerian accent, the way YarnGPT does it.
-# jude.safetensors is fetched from Offside at the start of each run and never committed.
-JUDE = HERE / "jude.safetensors"
+# Our own Jude, Naija accent (owner, 30 Dec): Chatterbox (Resemble AI, MIT, free) reads in the voice of a
+# 10 s reference: the owner's own reading of Jude's script, turned into Jude's voice. The reference is fetched
+# from Offside at the start of each run and never committed here.
+JUDE_REF = HERE / "jude_ref.wav"
 _jude = None
 
 
 def jude():
     global _jude
     if _jude is None:
-        from pocket_tts import TTSModel
-        model = TTSModel.load_model()  # without a Hugging Face login this is the free ungated model
-        assert model.sample_rate == SR, model.sample_rate
-        _jude = (model, model.get_state_for_audio_prompt(str(JUDE)))
+        import torch
+        from chatterbox.tts import ChatterboxTTS
+        torch.set_num_threads(os.cpu_count() or 4)
+        model = ChatterboxTTS.from_pretrained("cpu")
+        assert model.sr == SR, model.sr
+        model.prepare_conditionals(str(JUDE_REF), exaggeration=0.5)
+        _jude = model
     return _jude
 
 
 JOINS = {"and", "but", "that", "which", "who", "after", "while", "because", "as", "when", "with", "to", "for", "from", "so"}
 
 
-def fit(model, s: str) -> list[str]:
-    """PocketTTS skips words in a piece over 50 tokens, so split a long piece in two (by its real token count)
-    at the natural break nearest the middle: after a comma or semicolon, else before a joining word."""
+def fit(s: str, most: int = 30) -> list[str]:
+    """Jude reads best in pieces of up to about 30 words, so split a longer sentence in two at the natural break
+    nearest the middle: after a comma or semicolon, else before a joining word."""
     w = s.split()
-    if len(w) < 4 or len(model.flow_lm.conditioner.tokenizer(s).tokens[0]) <= 46:
+    if len(w) <= most:
         return [s]
     mid = len(w) / 2
     cuts = [k for k in range(2, len(w) - 1) if w[k - 1][-1] in ",;:"] or \
            [k for k in range(2, len(w) - 1) if w[k].lower() in JOINS] or [len(w) // 2]
     k = min(cuts, key=lambda c: abs(c - mid))
-    return fit(model, " ".join(w[:k])) + fit(model, " ".join(w[k:]))
+    return fit(" ".join(w[:k]), most) + fit(" ".join(w[k:]), most)
+
+
+# Words Jude says the owner's way, spelled the way they should sound (owner's picks).
+SAY = {"omo": "Awmo"}  # owner, 30 Dec: the third "Omo" he heard
+
+
+def respell(s: str) -> str:
+    return re.sub(r"\b(" + "|".join(map(re.escape, SAY)) + r")\b", lambda m: SAY[m.group(1).lower()], s, flags=re.I)
 
 
 def say(s: str) -> np.ndarray:
-    model, voice = jude()
-    pieces = [model.generate_audio(voice, p).numpy().astype(np.float32).reshape(-1) for p in fit(model, s)]
+    model = jude()
+    pieces = [model.generate(p, exaggeration=0.5, cfg_weight=0.5).numpy().astype(np.float32).reshape(-1) for p in fit(respell(s))]
     gap = np.zeros(int(SR * 0.08), dtype=np.float32)
     return np.concatenate([x for p in pieces for x in (p, gap)][:-1])
 

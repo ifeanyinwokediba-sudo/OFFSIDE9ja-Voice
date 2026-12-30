@@ -1,5 +1,6 @@
-pocket-tts==2.1.0
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.6.0+cpu
+torchaudio==2.6.0+cpu
+chatterbox-tts==0.1.7
+setuptools<81
 lameenc==1.9.0
-numpy
